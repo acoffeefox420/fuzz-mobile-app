@@ -1,0 +1,190 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: EC2 and S3 infrastructure for the Fuzz mobile backend microservices.
+
+Parameters:
+  KeyPairName:
+    Type: AWS::EC2::KeyPair::KeyName
+    Description: Existing EC2 key pair for SSH access.
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: VPC where the EC2 instance will run.
+  PublicSubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: Public subnet for the backend host.
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    AllowedValues:
+      - t2.micro
+      - t3.micro
+      - t4g.micro
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  DeploymentBucketName:
+    Type: String
+    Description: S3 bucket that stores the zipped application bundle consumed by EC2 UserData.
+  DeploymentObjectKey:
+    Type: String
+    Default: fuzz-backend.zip
+    Description: Object key for the zipped application bundle.
+  JwtSecret:
+    Type: String
+    NoEcho: true
+    Description: Secret shared by the auth and posts services.
+  UploadsBucketName:
+    Type: String
+    Default: fuzz-anonymous-realtime-social-m-useruploadsbucket-jt1mbpwwal3o
+    Description: Existing S3 bucket name for uploaded photos.
+  UploadsBucketArn:
+    Type: String
+    Default: arn:aws:s3:::fuzz-anonymous-realtime-social-m-useruploadsbucket-jt1mbpwwal3o
+    Description: Existing S3 bucket ARN for uploaded photos.
+
+Resources:
+
+  FuzzCognitoUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: fuzz-user-pool
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireUppercase: false
+          RequireLowercase: false
+          RequireNumbers: false
+          RequireSymbols: false
+      AutoVerifiedAttributes:
+        - email
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Mutable: true
+          Required: true
+        - Name: display_name
+          AttributeDataType: String
+          Mutable: true
+        - Name: species
+          AttributeDataType: String
+          Mutable: true
+      MfaConfiguration: 'OFF'
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Priority: 1
+            Name: verified_email
+
+  FuzzCognitoUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref FuzzCognitoUserPool
+      ClientName: fuzz-mobile-client
+      ExplicitAuthFlows:
+        - ALLOW_ADMIN_USER_PASSWORD_AUTH
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      GenerateSecret: false
+      RefreshTokenValidity: 30
+
+  FuzzCognitoUserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: fuzz-auth-domain
+      UserPoolId: !Ref FuzzCognitoUserPool
+
+  BackendSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow app traffic for the Fuzz backend services.
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 5001
+          ToPort: 5003
+          CidrIp: 0.0.0.0/0
+
+  BackendRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: FuzzAppAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource: !Sub arn:aws:s3:::${DeploymentBucketName}/${DeploymentObjectKey}
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
+                  - s3:DeleteObject
+                Resource:
+                  - !Sub ${UploadsBucketArn}
+                  - !Sub ${UploadsBucketArn}/*
+              - Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
+                Resource: !Sub ${UploadsBucketArn}
+              - Effect: Allow
+                Action:
+                  - cognito-idp:AdminInitiateAuth
+                  - cognito-idp:AdminSetUserPassword
+                  - cognito-idp:AdminSignUp
+                  - cognito-idp:AdminGetUser
+                  - cognito-idp:GetUser
+                Resource: !GetAtt FuzzCognitoUserPool.Arn
+
+  BackendInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref BackendRole
+
+  BackendInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref BackendInstanceProfile
+      KeyName: !Ref KeyPairName
+      SecurityGroupIds:
+        - !Ref BackendSecurityGroup
+      SubnetId: !Ref PublicSubnetId
+      Tags:
+        - Key: Name
+          Value: fuzz-backend-host
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf update -y
+          dnf install -y docker docker-compose-plugin unzip awscli
+          systemctl enable docker
+          systemctl start docker
+          mkdir -p /opt/fuzz
+          cd /opt/fuzz/chat-web-app-example-aws
+          docker compose up -d --build
+
+Outputs:
+  BackendPublicIp:
+    Value: !GetAtt BackendInstance.PublicIp
+    Description: Public IP for the backend microservices host.
+  UploadBucketName:
+    Value: !Ref UploadsBucketName
+    Description: S3 bucket used for user-uploaded post images.

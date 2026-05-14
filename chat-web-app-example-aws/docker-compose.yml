@@ -1,0 +1,82 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-fuzzapp}
+      POSTGRES_USER: ${POSTGRES_USER:-fuzz}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fuzz}
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+  auth-service:
+    build: ./services/auth-service
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://fuzz:fuzz@postgres:5432/fuzzapp}
+      JWT_SECRET: ${JWT_SECRET:-change-me}
+      PORT: 5001
+      COGNITO_USER_POOL_ID: ${COGNITO_USER_POOL_ID:-}
+      COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+    depends_on:
+      - postgres
+    ports:
+      - '5001:5001'
+
+  posts-service:
+    build: ./services/posts-service
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://fuzz:fuzz@postgres:5432/fuzzapp}
+      JWT_SECRET: ${JWT_SECRET:-change-me}
+      PORT: 5002
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-}
+      PUBLIC_ASSET_BASE_URL: ${POSTS_PUBLIC_ASSET_BASE_URL:-http://localhost:5002}
+    depends_on:
+      - postgres
+    ports:
+      - '5002:5002'
+
+  conventions-service:
+    build: ./services/conventions-service
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://fuzz:fuzz@postgres:5432/fuzzapp}
+      PORT: 5003
+    depends_on:
+      - postgres
+    ports:
+      - '5003:5003'
+
+  dm-service:
+    build: ./services/dm-service
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://fuzz:fuzz@postgres:5432/fuzzapp}
+      JWT_SECRET: ${JWT_SECRET:-change-me}
+      PORT: 5004
+    depends_on:
+      - postgres
+    ports:
+      - '5004:5004'
+
+  adminer:
+    image: adminer:4
+    restart: unless-stopped
+    depends_on:
+      - postgres
+    ports:
+      - '8080:8080'
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+
+volumes:
+  postgres-data:
