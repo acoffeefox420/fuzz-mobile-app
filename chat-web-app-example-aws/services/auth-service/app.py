@@ -222,7 +222,9 @@ def login():
             )
             record = cursor.fetchone()
 
-    if not record or not check_password_hash(record[5], password):
+    password_hash = record[5] if record else None
+
+    if not record or not password_hash or not check_password_hash(password_hash, password):
         return jsonify({"error": "Invalid credentials"}), 401
 
     email_verified = bool(record[6])

@@ -1,0 +1,70 @@
+graph LR
+    subgraph Client["📱 React Native Frontend"]
+        App["App.tsx<br/>Main Container"]
+        Login["Login / Signup<br/>Pages"]
+        Feed["Convention Feed<br/>Trending / New"]
+        Composer["Post Composer"]
+        Comments["Comments &<br/>Nested Replies"]
+        DMs["Direct Messages"]
+        Convention["Convention<br/>Selection"]
+        Settings["Account Settings"]
+    end
+
+    subgraph Services["🔧 Flask Microservices<br/>EC2 Instance"]
+        Auth["Auth Service<br/>Port 5001"]
+        Posts["Posts Service<br/>Port 5002"]
+        DM["DM Service<br/>Port 5002"]
+        Conv["Conventions Service<br/>Port 5003"]
+    end
+
+    subgraph Database["💾 PostgreSQL Database"]
+        Users["users<br/>id, email, display_name,<br/>species, telegram_id"]
+        PostsTable["posts<br/>id, convention_id,<br/>author_user_id, body,<br/>image_url, is_anonymous"]
+        CommentsTable["comments<br/>id, post_id, author_user_id,<br/>parent_comment_id, body"]
+        ConventionsTable["conventions<br/>id, name, venue_name,<br/>latitude, longitude,<br/>starts_at, ends_at"]
+        DMTable["direct_messages<br/>id, sender_id, recipient_id,<br/>body, is_read"]
+    end
+
+    subgraph AWS["☁️ AWS Resources"]
+        EC2["EC2 Instance<br/>34.201.49.221"]
+        S3["S3 Bucket<br/>Image Storage"]
+        Cognito["Cognito<br/>Optional Auth"]
+    end
+
+    App -->|submitAuth| Auth
+    Auth -->|verify| Users
+    Auth -->|store/retrieve| Users
+
+    App -->|loadLocationAndConventions| Conv
+    Conv -->|query| ConventionsTable
+
+    App -->|openConvention| Posts
+    Posts -->|query feed| PostsTable
+    Posts -->|create post| PostsTable
+    Posts -->|upload image| S3
+
+    App -->|loadComments| Posts
+    Posts -->|nested query| CommentsTable
+    Posts -->|upvote| CommentsTable
+
+    App -->|openDM| DM
+    DM -->|send message| DMTable
+    DM -->|fetch thread| DMTable
+
+    App -->|updateProfile| Auth
+    Auth -->|update| Users
+
+    Auth -.->|optional| Cognito
+    Posts -.->|optional| S3
+
+    Auth --- EC2
+    Posts --- EC2
+    DM --- EC2
+    Conv --- EC2
+    EC2 --- Database
+
+    style App fill:#4CAF50,color:#fff
+    style Client fill:#81C784,color:#fff
+    style Services fill:#2196F3,color:#fff
+    style Database fill:#FF9800,color:#fff
+    style AWS fill:#9C27B0,color:#fff
